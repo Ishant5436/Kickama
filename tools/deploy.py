@@ -26,6 +26,7 @@ Usage:
 
 import argparse
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -354,11 +355,47 @@ def rollback_service(service: str, env: str, version: str) -> bool:
                           skip_build=True, skip_test=True, skip_health=False)
 
 
-def list_deployments(env: str, service: Optional[str] = None):
+# Patterns that indicate a value is a secret and should be redacted.
+_SECRET_KEY_PATTERN = re.compile(
+    r"(key|token|secret|password|credential|auth|api_key|apikey|private)",
+    re.IGNORECASE,
+)
+_SECRET_VALUE_PATTERN = re.compile(
+    r"^(ghp_|sk-|AKIA|xox[bpas]-|glpat-|Bearer\s)"
+)
+
+
+def redact_secrets(entry: Dict) -> Dict:
+    """Return a copy of *entry* with secret-looking values replaced by '***REDACTED***'."""
+    redacted: Dict = {}
+    for key, value in entry.items():
+        if not isinstance(value, str):
+            redacted[key] = value
+            continue
+        if _SECRET_KEY_PATTERN.search(key) or _SECRET_VALUE_PATTERN.match(value):
+            redacted[key] = "***REDACTED***"
+        else:
+            redacted[key] = value
+    return redacted
+
+
+def list_deployments(env: str, service: Optional[str] = None,
+                     fmt: str = "text"):
+    """Display deployment history in *fmt* format (``text`` or ``json``)."""
     history = load_deployment_history(env)
     if service:
         history = [d for d in history if d["service"] == service]
 
+    if fmt == "json":
+        exported = []
+        for entry in history:
+            record = redact_secrets(entry)
+            record["environment"] = env
+            exported.append(record)
+        print(json.dumps(exported, indent=2))
+        return
+
+    # Default: text table
     print(f"\nDeployment history for {env}:")
     print(f"{'Timestamp':<25} {'Service':<15} {'Version':<15} {'Status':<15}")
     print("-" * 70)
@@ -382,6 +419,8 @@ def parse_args():
     parser.add_argument("--rollback", action="store_true", help="Rollback instead of deploy")
     parser.add_argument("--version", help="Version to rollback to")
     parser.add_argument("--list", action="store_true", help="List deployments")
+    parser.add_argument("--format", "-f", choices=["text", "json"], default="text",
+                        help="Output format for --list (default: text)")
     parser.add_argument("--dry-run", action="store_true", help="Show what would be done")
     parser.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
     return parser.parse_args()
@@ -391,7 +430,8 @@ def main():
     args = parse_args()
 
     if args.list:
-        list_deployments(args.env, args.service if args.service != "all" else None)
+        list_deployments(args.env, args.service if args.service != "all" else None,
+                         fmt=args.format)
         return 0
 
     if args.rollback:

@@ -310,3 +310,48 @@ Audit logs are retained for 365 days and include:
 2. Update Kubernetes secret: `kubectl create secret tls tot-tls --cert=new.crt --key=new.key -n tent-production --dry-run=client -o yaml | kubectl apply -f -`
 3. Restart services: `kubectl rollout restart deployment -n tent-production`
 4. Verify new certificate: `openssl s_client -connect api.example.com:443 -servername api.example.com`
+
+## Deployment History Export
+
+The legacy deployment script (`tools/deploy.py`) supports exporting
+deployment history in text or JSON format via the `--format` flag.
+
+### Usage
+
+```bash
+# Text table (default) — last 20 entries
+python3 tools/deploy.py --list --env staging
+
+# JSON export — all entries
+python3 tools/deploy.py --list --env staging --format json
+
+# Filter by service
+python3 tools/deploy.py --list --env production --service backend --format json
+
+# Pipe to jq for further processing
+python3 tools/deploy.py --list --env production --format json | jq '.[].version'
+```
+
+### JSON Schema
+
+Each record in the JSON array contains the following fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `timestamp` | string | ISO-8601 deployment timestamp |
+| `service` | string | Service name (`backend`, `frontend`, `market`, `frailbox`) |
+| `version` | string | Deployment tag or version |
+| `status` | string | `success` or `failed` |
+| `deployed_by` | string | Operator who initiated the deployment |
+| `environment` | string | Target environment (`development`, `staging`, `production`) |
+
+### Secret Redaction
+
+When exporting history, values that match secret patterns are
+automatically replaced with `***REDACTED***`. This includes:
+
+- Fields whose key contains `key`, `token`, `secret`, `password`,
+  `credential`, `auth`, or `private`
+- Values that start with known secret prefixes (`ghp_`, `sk-`, `AKIA`,
+  `xox[bpas]-`, `glpat-`, `Bearer `)
+
